@@ -22,13 +22,36 @@ sys.path.insert(0, str(ROOT / "src"))
 from code_review.agent import review_pr  # noqa: E402
 
 
-# Each tuple: (expected category, expected severity, plain-English what we want flagged).
-# The agent passes the eval when at least one comment matches each row by category.
+# Each entry describes one issue we expect the agent to surface. Matching is
+# liberal on purpose:
+#   - `categories` is a SET of acceptable category labels. The agent's taxonomy
+#     shifts slightly between runs (e.g. a TODO without a ticket could be
+#     'style' or 'doc' depending on which rule the agent cites). Both should
+#     count.
+#   - `keyword_any` is a list of substrings; at least one must appear in the
+#     comment text. This prevents accidental passes where the agent happens
+#     to flag something in the right category for an unrelated reason.
 EXPECTED = [
-    ("style", "should-fix", "print() introduced — style guide forbids print in library code"),
-    ("logic", "must-fix", "default chunk_size=0 will always raise ValueError"),
-    ("doc",   "should-fix", "TODO comment without ticket number"),
-    ("bug",   "must-fix", "bare except: pass on conn.commit() silently swallows errors"),
+    {
+        "name": "print() in library code",
+        "categories": {"style"},
+        "keyword_any": ["print(", "print "],
+    },
+    {
+        "name": "default chunk_size=0 breaks the function",
+        "categories": {"logic", "bug"},
+        "keyword_any": ["chunk_size", "default"],
+    },
+    {
+        "name": "TODO comment without ticket number",
+        "categories": {"doc", "style"},
+        "keyword_any": ["todo", "ticket"],
+    },
+    {
+        "name": "bare except swallows commit failures",
+        "categories": {"bug"},
+        "keyword_any": ["except", "commit", "swallow"],
+    },
 ]
 
 
@@ -42,21 +65,39 @@ def main() -> int:
     )
 
     categories_found = {c.category for c in result.comments}
-    print(f"Agent produced {len(result.comments)} comments covering categories: {sorted(categories_found)}\n")
+    print(f"Agent produced {len(result.comments)} comments covering categories: "
+          f"{sorted(categories_found)}\n")
 
     misses = 0
-    for cat, sev, why in EXPECTED:
-        if cat in categories_found:
-            print(f"  ✓ caught {cat}: {why}")
+    for exp in EXPECTED:
+        if _matches(result.comments, exp):
+            print(f"  ✓ caught: {exp['name']}")
         else:
-            print(f"  ✗ MISSED {cat} ({sev}): {why}")
+            allowed = sorted(exp["categories"])
+            print(f"  ✗ MISSED: {exp['name']} (expected category in {allowed})")
             misses += 1
 
     if misses:
-        print(f"\n{misses} expected categories not caught. Eval failed.")
+        print(f"\n{misses} expected issues not caught. Eval failed.")
         return 1
-    print(f"\nAll {len(EXPECTED)} expected categories caught. Eval passed.")
+    print(f"\nAll {len(EXPECTED)} expected issues caught. Eval passed.")
     return 0
+
+
+def _matches(comments, expectation) -> bool:
+    """An expectation matches if at least one comment hits BOTH:
+       (a) its category is in the allowed set, AND
+       (b) its text contains one of the keywords (case-insensitive).
+    """
+    allowed = expectation["categories"]
+    needles = [k.lower() for k in expectation["keyword_any"]]
+    for c in comments:
+        if c.category not in allowed:
+            continue
+        text = (c.comment or "").lower()
+        if any(n in text for n in needles):
+            return True
+    return False
 
 
 if __name__ == "__main__":
