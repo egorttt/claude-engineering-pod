@@ -23,7 +23,7 @@ from pathlib import Path
 from shared.llm import call_with_tools
 from .prompts import (
     ENUMERATE_SYSTEM_PROMPT_V1,
-    GENERATE_SYSTEM_PROMPT_V1,
+    GENERATE_SYSTEM_PROMPT_V2,
     render_enumerate_user_prompt,
     render_generate_user_prompt,
 )
@@ -65,9 +65,15 @@ def generate_test_for_category(
     *,
     module_source: str,
     category: TestCategory,
+    import_path: str,
     model: str | None = None,
 ) -> GeneratedTest:
-    """Phase 2: write one test function for a category. No tool use needed."""
+    """Phase 2: write one test function for a category. No tool use needed.
+
+    `import_path` is the Python module path the test should import from
+    (e.g. 'bulk_insert' or 'mypkg.bulk_insert'). Without it the model
+    gets defensive and produces 100-line tests with try/except imports.
+    """
     # We pass the source inline — no tool calls. Faster and deterministic.
     from shared.llm import _make_client  # private import — single-call shortcut
 
@@ -75,10 +81,12 @@ def generate_test_for_category(
     response = client.messages.create(
         model=(model or os.environ.get("TEST_GEN_MODEL") or "claude-sonnet-4-6"),
         max_tokens=2048,
-        system=GENERATE_SYSTEM_PROMPT_V1,
+        system=GENERATE_SYSTEM_PROMPT_V2,
         messages=[{
             "role": "user",
-            "content": render_generate_user_prompt(module_source, category.name, category.intent),
+            "content": render_generate_user_prompt(
+                module_source, category.name, category.intent, import_path,
+            ),
         }],
     )
     text = "\n".join(b.text for b in response.content if getattr(b, "type", None) == "text").strip()
@@ -96,12 +104,29 @@ def generate_tests_for_module(
     """Full pipeline: enumerate + generate. Returns one test per matching category."""
     module_full = (repo_root / module_path).resolve()
     module_source = module_full.read_text(encoding="utf-8")
+    import_path = _module_path_to_import_path(module_path)
     categories = enumerate_categories(module_path=module_path, repo_root=repo_root, model=model)
     selected = [c for c in categories if c.priority in priorities]
     return [
-        generate_test_for_category(module_source=module_source, category=cat, model=model)
+        generate_test_for_category(
+            module_source=module_source,
+            category=cat,
+            import_path=import_path,
+            model=model,
+        )
         for cat in selected
     ]
+
+
+def _module_path_to_import_path(module_path: str) -> str:
+    """Turn 'fixtures/sample_repo/bulk_insert.py' into 'bulk_insert'.
+
+    Heuristic: strip the .py suffix, take the last component. Works for the
+    common case of a single-module test target. For nested packages, the
+    caller should pass a real import path through the public API.
+    """
+    p = Path(module_path)
+    return p.stem
 
 
 def _parse_categories(response_text: str) -> list[TestCategory]:

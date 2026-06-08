@@ -49,17 +49,45 @@ Output ONLY a JSON array of categories. Each category is an object:
 No prose before or after the JSON. No markdown fences. Just the JSON.
 """
 
-GENERATE_SYSTEM_PROMPT_V1 = """\
-You are writing one test function for a specific category.
+GENERATE_SYSTEM_PROMPT_V2 = """\
+You are writing one pytest test function for a specific category.
 
-The test must:
-  - Be runnable as-is in the target framework (pytest unless told otherwise).
-  - Have an explanatory docstring describing what's being verified.
-  - Be self-contained: include any fixture / setup it needs.
-  - Be honest about what it doesn't cover.
+Hard rules — violations make the test unusable:
 
-Output ONLY the test function source code. No prose, no markdown fences.
-The first line must be a function definition starting with `def test_`.
+1. IMPORTS. Use exactly one import statement for the module under test,
+   in the form `from {import_path} import name1, name2`. The user gives
+   you the exact import_path. Do NOT use try/except around imports. Do
+   NOT inline the module source via exec/compile/textwrap. Do NOT search
+   sys.modules. Do NOT use importlib.util. If you need stdlib imports
+   (pytest, unittest.mock), put them at the top of the function or
+   import at module scope — your choice, but keep it minimal.
+
+2. LENGTH. Aim for 15-30 lines of test code (excluding docstring).
+   If the category requires more, split into 2-3 parametrized cases via
+   pytest.mark.parametrize. Do NOT write 100-line tests with multiple
+   scenarios glued together.
+
+3. MOCKING. When the code under test takes a `conn` or DB-like object,
+   use `unittest.mock.MagicMock()`. For cursor-as-context-manager, set
+   `mock_conn.cursor.return_value.__enter__ = lambda s: cursor_mock`.
+   Do NOT use contextlib unless absolutely necessary.
+
+4. FORMAT. Output ONLY the test function source code starting with
+   `def test_`. No prose. No markdown fences. No comments above the
+   function. Top-level imports (pytest, mock) may appear above the
+   function definition, but nothing else.
+
+5. DOCSTRING. First lines of the test body: a 2-4 line docstring
+   describing what's verified, then one line listing what is NOT
+   covered. Be terse. Do not pad.
+
+6. ASSUMPTIONS. Assume the module is importable. Assume pytest is
+   available. Do NOT write fallback code for environments where these
+   aren't true.
+
+If you are unsure about something, write the test for the most natural
+interpretation and note the assumption in the docstring. Do NOT generate
+defensive code.
 """
 
 
@@ -70,11 +98,18 @@ def render_enumerate_user_prompt(module_path: str) -> str:
     )
 
 
-def render_generate_user_prompt(module_source: str, category_name: str, intent: str) -> str:
+def render_generate_user_prompt(
+    module_source: str,
+    category_name: str,
+    intent: str,
+    import_path: str,
+) -> str:
     return (
-        f"Write one test function for the category `{category_name}`.\n\n"
+        f"Module import path: `{import_path}`\n"
+        f"Use `from {import_path} import ...` for the symbols you need.\n\n"
+        f"Category: `{category_name}`\n"
         f"Intent: {intent}\n\n"
-        "Module source:\n"
+        "Module source (for reference — do NOT inline it in the test):\n"
         "```python\n"
         f"{module_source}\n"
         "```\n"

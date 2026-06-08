@@ -28,6 +28,7 @@ def main() -> int:
         print(f"no such file: {module_full}")
         return 1
     module_source = module_full.read_text(encoding="utf-8")
+    import_path = Path(module_path).stem  # 'bulk_insert' for 'fixtures/sample_repo/bulk_insert.py'
 
     print(f"\nEnumerating test categories for {module_path} …")
     categories = enumerate_categories(module_path=module_path, repo_root=repo_root)
@@ -44,9 +45,17 @@ def main() -> int:
         print("\nNo high-priority categories to generate. Try widening to medium/low.")
         return 0
 
-    print(f"\nGenerating tests for {len(high)} high-priority categories …\n")
-    for cat in high:
-        test = generate_test_for_category(module_source=module_source, category=cat)
+    # Cap at 5 high-priority tests so the smoke test stays under $1 and ~2 minutes.
+    # Remove this cap when you actually want a full test suite generated.
+    to_generate = high[:5]
+    print(f"\nGenerating tests for {len(to_generate)} of {len(high)} high-priority categories "
+          f"(capped for quick demo) …\n")
+    for cat in to_generate:
+        test = generate_test_for_category(
+            module_source=module_source,
+            category=cat,
+            import_path=import_path,
+        )
         print(f"--- {cat.name} ---")
         print(test.source)
         print()
